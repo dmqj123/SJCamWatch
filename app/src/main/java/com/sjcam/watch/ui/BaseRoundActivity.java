@@ -3,11 +3,7 @@ package com.sjcam.watch.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -41,8 +37,6 @@ public abstract class BaseRoundActivity extends Activity {
     private float downY;
     private boolean backSwiped;
     private Toast toast;
-    private Vibrator vibrator;
-    private long lastHapticMs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -148,36 +142,6 @@ public abstract class BaseRoundActivity extends Activity {
         }
         // 12dp per notch: 30dp skipped a whole row on a 466px panel.
         scrollTarget.scrollByPx(dir * CrownDirection.sign(this) * Ui.dp(this, 12));
-        tickHaptic();
-    }
-
-    /**
-     * One short linear-motor tick per crown notch. Throttled so a fast spin
-     * cannot turn it into a continuous buzz, and silently skipped if the device
-     * has no vibrator. EFFECT_TICK (API 29+) is the crisp click the OPPO crown
-     * uses, not the weak generic one-shot.
-     */
-    private void tickHaptic() {
-        long now = SystemClock.uptimeMillis();
-        if (now - lastHapticMs < 25) {
-            return;
-        }
-        lastHapticMs = now;
-        try {
-            if (vibrator == null) {
-                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            }
-            if (vibrator == null || !vibrator.hasVibrator()) {
-                return;
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
-            } else {
-                vibrator.vibrate(VibrationEffect.createOneShot(
-                        12, VibrationEffect.DEFAULT_AMPLITUDE));
-            }
-        } catch (Exception ignored) {
-        }
     }
 
     /** Long press on the given view flips the crown direction, persisted. */
