@@ -388,13 +388,12 @@ public class HistoryActivity extends BaseRoundActivity {
         }
     }
 
-    /** "MM-dd HH:mm" -> "HH:mm"; keeps the tile readable at 8sp. */
+    /**
+     * Keep the full "MM-dd HH:mm" so the badge reads as a shooting timestamp;
+     * showing only "HH:mm" looked like a video duration (mm:ss) on the small tile.
+     */
     private static String shortTime(String text) {
-        if (text == null || text.isEmpty()) {
-            return "";
-        }
-        int space = text.indexOf(' ');
-        return space > 0 ? text.substring(space + 1) : text;
+        return text == null ? "" : text;
     }
 
     private static final class Holder {

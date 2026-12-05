@@ -233,6 +233,8 @@ public class CaptureActivity extends BaseRoundActivity {
      * which turned a 16:9 stream into a distorted square.
      */
     private void fitPreviewSurface(int videoW, int videoH) {
+        android.util.Log.d("SJCamPreview", "fit " + videoW + "x" + videoH
+                + " box=" + previewBox);
         if (previewSurface == null || videoW <= 0 || videoH <= 0 || previewBox <= 0) {
             return;
         }
@@ -245,6 +247,12 @@ public class CaptureActivity extends BaseRoundActivity {
             public void run() {
                 previewSurface.setLayoutParams(
                         new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
+                android.util.Log.d("SJCamPreview",
+                        "surfaceLP " + previewSurface.getWidth() + "x"
+                                + previewSurface.getHeight() + " -> " + w + "x" + h);
+                // The Surface buffer is rebuilt to the new view size; rebind it so
+                // the decoder renders into the correctly-proportioned buffer.
+                preview.rebindSurface();
             }
         });
     }

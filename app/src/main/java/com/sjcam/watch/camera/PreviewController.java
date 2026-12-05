@@ -1,6 +1,7 @@
 package com.sjcam.watch.camera;
 
 import android.content.Context;
+import android.util.Log;
 import android.net.wifi.WifiManager;
 import android.media.MediaPlayer;
 import android.os.Build;
@@ -37,6 +38,8 @@ import java.io.IOException;
  *     a failed attempt leaves both ends burning power.
  */
 public final class PreviewController {
+
+    private static final String TAG = "SJCamPreview";
 
     public interface Listener {
         void onInfo(String text);
@@ -96,6 +99,19 @@ public final class PreviewController {
         acquireLock(ctx);
     }
 
+    /** Re-attach the (possibly resized) Surface to a running player. */
+    public void rebindSurface() {
+        if (player != null && holder != null && holder.getSurface() != null
+                && holder.getSurface().isValid()) {
+            try {
+                player.setSurface(holder.getSurface());
+                Log.d(TAG, "surface rebound");
+            } catch (Exception e) {
+                Log.d(TAG, "rebind failed: " + e.getMessage());
+            }
+        }
+    }
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -152,6 +168,26 @@ public final class PreviewController {
                 });
     }
 
+    /**
+     * Video size is only trustworthy once the decoder has parsed a frame. RTSP
+     * streams routinely report 0x0 at onPrepared, so the authoritative callback
+     * is OnVideoSizeChangedListener. Both paths funnel through here.
+     */
+    private void publishVideoSize(MediaPlayer p, int w, int h) {
+        Log.d(TAG, "videoSize=" + w + "x" + h + " same=" + (player == p)
+                + " enabled=" + enabled);
+        if (player != p || !enabled || w <= 0 || h <= 0) {
+            return;
+        }
+        try {
+            p.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+        } catch (Exception ignored) {
+        }
+        if (listener != null) {
+            listener.onVideoSize(w, h);
+        }
+    }
+
     private void startPlayer() {
         if (!enabled || !surfaceReady || holder == null || player != null || urls == null) {
             return;
@@ -176,23 +212,24 @@ public final class PreviewController {
                     }
                     main.removeCallbacks(watchdog);
                     playing = true;
-                    // Fit-to-surface (never stretch, never crop): hand the real
-                    // stream aspect ratio to the host so it can resize the
-                    // SurfaceView before frames start arriving.
                     try {
                         p.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
-                        int vw = p.getVideoWidth();
-                        int vh = p.getVideoHeight();
-                        if (vw > 0 && vh > 0 && listener != null) {
-                            listener.onVideoSize(vw, vh);
-                        }
                     } catch (Exception ignored) {
                     }
+                    // onPrepared often reports 0x0 for RTSP; the real size
+                    // arrives via OnVideoSizeChangedListener below.
+                    publishVideoSize(p, p.getVideoWidth(), p.getVideoHeight());
                     info(urlIndex == 0 ? "预览中 · 低码率" : "预览中 · 主码流");
                     try {
                         p.start();
                     } catch (IllegalStateException ignored) {
                     }
+                }
+            });
+            mp.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
+                @Override
+                public void onVideoSizeChanged(MediaPlayer p, int width, int height) {
+                    publishVideoSize(p, width, height);
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {

@@ -6,25 +6,25 @@ import android.content.SharedPreferences;
 /**
  * Scroll direction for the crown, in one place and adjustable at runtime.
  *
- * Default is +1: a positive AXIS_VSCROLL (clockwise) moves the content up, i.e.
- * forward - the same convention Wear OS uses for RotaryEncoder. AOSP's
- * ScrollView/ListView do the opposite (they treat the crown like a mouse wheel),
- * which is what made the list scroll backwards on this watch.
+ * Default is -1, measured on the OPPO Watch X3 mini (OWW263): rotating the crown
+ * clockwise (positive AXIS_VSCROLL) must move the list DOWN toward newer items.
+ * The first +1 guess made every scroll run the opposite way on this watch.
  *
- * Because different ColorOS builds can report the axis either way, the value is
- * persisted and can be flipped with a long press on the history header, so a
- * wrong guess is a two-second fix on the device instead of a rebuild.
+ * The value is persisted and can be flipped with a long press on the history
+ * status line, so a different ColorOS build is a two-second fix on the device.
  */
 public final class CrownDirection {
 
-    private static final String PREFS = "sjcam_crown";
+    private static final String PREFS = "sjcam_crown_v2"; // v2: OPPO default -1
     private static final String KEY_SIGN = "sign";
 
     private CrownDirection() {
     }
 
     public static int sign(Context c) {
-        return prefs(c).getInt(KEY_SIGN, 1) >= 0 ? 1 : -1;
+        // -1 is the OPPO Watch default; a stored 0 (old default) is normalised.
+        int v = prefs(c).getInt(KEY_SIGN, -1);
+        return v >= 0 ? 1 : -1;
     }
 
     /** @return the new sign. */
