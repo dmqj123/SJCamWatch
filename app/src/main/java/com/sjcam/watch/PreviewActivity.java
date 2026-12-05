@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -26,6 +27,10 @@ import com.sjcam.watch.camera.MediaRepository;
 import com.sjcam.watch.camera.VideoProbe;
 import com.sjcam.watch.ui.BaseRoundActivity;
 import com.sjcam.watch.ui.Ui;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /**
  * Full-screen preview of one history item.
@@ -54,6 +59,9 @@ public class PreviewActivity extends BaseRoundActivity {
     private static final String E_THUMB = "thumb";
     private static final String E_NAME = "name";
     private static final String E_TYPE = "type";
+    private static final String E_PATH = "path";
+    private static final String E_TIME = "time";
+    private static final String E_TIME_TEXT = "timeText";
 
     /** Give up when the player neither prepares nor advances in this window. */
     private static final int PREPARE_TIMEOUT = 10000;
@@ -66,6 +74,9 @@ public class PreviewActivity extends BaseRoundActivity {
         i.putExtra(E_THUMB, f.thumb);
         i.putExtra(E_NAME, f.name);
         i.putExtra(E_TYPE, f.type);
+        i.putExtra(E_PATH, f.devicePath);
+        i.putExtra(E_TIME, f.time);
+        i.putExtra(E_TIME_TEXT, f.timeText);
         from.startActivity(i);
     }
 
@@ -86,9 +97,19 @@ public class PreviewActivity extends BaseRoundActivity {
     private MediaPlayer player;
     private boolean playing;
     private boolean videoTooBig;
+    private VideoProbe.Info videoInfo;
     private int lastPos = -1;
     private int stalled;
     private boolean downloading;
+
+    // Left-swipe detail menu (delete / info), right-swipe returns to the view.
+    private FrameLayout menuLayer;
+    private TextView detailText;
+    private boolean menuOpen;
+    private boolean deleting;
+    private float swipeDownX;
+    private float swipeDownY;
+    private boolean swipeConsumed;
 
     @Override
     protected float shellRatio() {
@@ -104,8 +125,9 @@ public class PreviewActivity extends BaseRoundActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        file = new MediaFile("", stringExtra(E_NAME), intExtra(E_TYPE),
-                0L, "", "", stringExtra(E_URL), stringExtra(E_THUMB));
+        file = new MediaFile(stringExtra(E_PATH), stringExtra(E_NAME), intExtra(E_TYPE),
+                longExtra(E_TIME, 0L), stringExtra(E_TIME_TEXT), "",
+                stringExtra(E_URL), stringExtra(E_THUMB));
 
         int d = screenDp();
         int box = (int) (d * 0.70f);
@@ -225,6 +247,8 @@ public class PreviewActivity extends BaseRoundActivity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bp.bottomMargin = Ui.dp(this, 6);
         stage.addView(bar, bp);
+
+        buildMenu();
     }
 
     private TextView miniButton(String text, String color) {
@@ -244,6 +268,10 @@ public class PreviewActivity extends BaseRoundActivity {
 
     private int intExtra(String key) {
         return getIntent().getIntExtra(key, MediaFile.TYPE_PHOTO);
+    }
+
+    private long longExtra(String key, long def) {
+        return getIntent().getLongExtra(key, def);
     }
 
     /** 4001/4002 are only honoured in playback mode; guard a cold start too. */
@@ -340,6 +368,7 @@ public class PreviewActivity extends BaseRoundActivity {
         if (isFinishing() || videoSurface == null) {
             return;
         }
+        videoInfo = info;
         if (info != null && !info.watchCanDecode()) {
             // Refusing here is the whole point: starting a decoder on a 4K frame
             // gives a frozen picture and a hot case, without ever playing.
@@ -540,6 +569,215 @@ public class PreviewActivity extends BaseRoundActivity {
                 toast(message);
             }
         });
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (menuOpen) {
+            closeMenu();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /**
+     * Left swipe opens the detail menu; while it is open a right swipe closes it
+     * and returns to the image/video view. With the menu closed a right swipe is
+     * left to BaseRoundActivity, which navigates back to the history grid.
+     */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            swipeDownX = ev.getX();
+            swipeDownY = ev.getY();
+            swipeConsumed = false;
+        } else if (action == MotionEvent.ACTION_MOVE && !swipeConsumed) {
+            float dx = ev.getX() - swipeDownX;
+            float dy = ev.getY() - swipeDownY;
+            float w = getResources().getDisplayMetrics().widthPixels;
+            float threshold = w * 0.14f;
+            if (Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                if (dx < -threshold && !menuOpen) {
+                    swipeConsumed = true;
+                    openMenu();
+                    return true;
+                }
+                if (dx > threshold && menuOpen) {
+                    swipeConsumed = true;
+                    closeMenu();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    // -------------------------------------------------------------- detail menu
+
+    private void buildMenu() {
+        FrameLayout layer = new FrameLayout(this);
+        layer.setBackgroundColor(Color.parseColor("#F5080A0E"));
+        layer.setClickable(true);
+        layer.setVisibility(View.GONE);
+
+        int box = (int) (screenDp() * 0.76f);
+        LinearLayout panel = Ui.column(this);
+        panel.setBackground(Ui.rounded(this, Color.parseColor("#FF141A24"), 14));
+        panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
+                Ui.dp(this, 10), Ui.dp(this, 10));
+
+        panel.addView(Ui.label(this, "影像详情", 12, Color.WHITE, true));
+
+        detailText = Ui.label(this, "读取中…", 9,
+                Color.parseColor("#FFC7D2E0"), false);
+        detailText.setSingleLine(false);
+        panel.addView(detailText, Ui.lpMatch(6, this));
+
+        TextView del = miniButton("删除此影像", "#FF8E3038");
+        del.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmDelete();
+            }
+        });
+        panel.addView(del, Ui.lpMatch(6, this));
+
+        TextView back = miniButton("返回查看", "#FF2C5A88");
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeMenu();
+            }
+        });
+        panel.addView(back, Ui.lpMatch(3, this));
+
+        layer.addView(panel, new FrameLayout.LayoutParams(
+                box, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        addContentView(layer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        menuLayer = layer;
+    }
+
+    private void openMenu() {
+        if (menuOpen) {
+            return;
+        }
+        menuOpen = true;
+        menuLayer.setVisibility(View.VISIBLE);
+        fillDetails();
+    }
+
+    private void closeMenu() {
+        if (!menuOpen) {
+            return;
+        }
+        menuOpen = false;
+        menuLayer.setVisibility(View.GONE);
+    }
+
+    /** Shows name, size, captured time and (for video) duration + resolution. */
+    private void fillDetails() {
+        detailText.setText("载入信息…");
+        final String name = file.name;
+        final String kind = file.isVideo() ? "视频" : (file.isPhoto() ? "照片" : "其他");
+        final String time = fullTime(file);
+        final VideoProbe.Info vi = videoInfo;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final long size = session.http.fileSize(file.url);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!menuOpen) {
+                            return;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("名称：").append(name).append('\n');
+                        sb.append("类型：").append(kind).append('\n');
+                        sb.append("大小：").append(formatSize(size)).append('\n');
+                        sb.append("拍摄：").append(time);
+                        if (file.isVideo()) {
+                            sb.append('\n');
+                            if (vi != null && vi.durationMs > 0) {
+                                sb.append("时长：").append(formatDuration(vi.durationMs)).append('\n');
+                            } else {
+                                sb.append("时长：未知\n");
+                            }
+                            if (vi != null) {
+                                sb.append("分辨率：").append(vi.label());
+                            } else {
+                                sb.append("分辨率：未知");
+                            }
+                        }
+                        detailText.setText(sb.toString());
+                    }
+                });
+            }
+        }, "sjcam-size").start();
+    }
+
+    private static String fullTime(MediaFile f) {
+        if (f.time <= 0) {
+            return f.timeText == null || f.timeText.isEmpty() ? "未知" : f.timeText;
+        }
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+                .format(new Date(f.time));
+    }
+
+    private static String formatDuration(long ms) {
+        long sec = ms / 1000;
+        long h = sec / 3600;
+        long m = (sec % 3600) / 60;
+        long s = sec % 60;
+        if (h > 0) {
+            return String.format(Locale.CHINA, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.CHINA, "%d:%02d", m, s);
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 0) {
+            return "未知";
+        }
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.CHINA, "%.1f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.CHINA, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void confirmDelete() {
+        if (deleting) {
+            return;
+        }
+        final String path = file.devicePath;
+        if (path == null || path.isEmpty()) {
+            detailText.setText("无法删除：路径未知");
+            return;
+        }
+        deleting = true;
+        detailText.setText("正在删除…");
+        // 4003 deletes the file on the camera; str carries the device path.
+        session.exec(CameraCmd.DELETE_FILE, null, path, 12000,
+                new CameraSession.Callback<String>() {
+                    @Override
+                    public void onResult(String xml, String error) {
+                        deleting = false;
+                        if (error != null) {
+                            detailText.setText("删除失败：" + error);
+                            return;
+                        }
+                        toast("已删除，返回历史列表");
+                        setResult(RESULT_OK);
+                        finish();
+                    }
+                });
     }
 
     @Override

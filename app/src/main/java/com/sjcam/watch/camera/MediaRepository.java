@@ -4,6 +4,8 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
@@ -15,7 +17,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
-/** Fetches the camera file tree and downloads files into the system Downloads collection. */
+/** Fetches the camera file tree and downloads files into the system Photos / Videos collections. */
 public final class MediaRepository {
 
     public interface Result {
@@ -83,9 +85,10 @@ public final class MediaRepository {
     }
 
     /**
-     * Streams the file into MediaStore.Downloads. Android 11 (API 30) needs no
-     * storage permission for this. The whole transfer holds CameraHttp's serial
-     * lock, so it cannot disturb a heartbeat or a command.
+     * Streams the file into the system Photos (Images) or Videos collection,
+     * under Pictures/SJCAM or Movies/SJCAM. Android 11 (API 30) needs no storage
+     * permission for this. The transfer holds CameraHttp's serial lock, so it
+     * cannot disturb a heartbeat or a command.
      */
     public static void download(final Context ctx, final CameraSession session,
                                 final MediaFile f, final DownloadCallback cb) {
@@ -97,13 +100,22 @@ public final class MediaRepository {
                 Uri uri = null;
                 OutputStream out = null;
                 try {
+                    boolean video = f.isVideo();
+                    Uri collection = video
+                            ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
                     ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Downloads.DISPLAY_NAME, f.name);
-                    cv.put(MediaStore.Downloads.MIME_TYPE, f.mime());
-                    cv.put(MediaStore.Downloads.IS_PENDING, 1);
-                    uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    cv.put(MediaStore.MediaColumns.DISPLAY_NAME, f.name);
+                    cv.put(MediaStore.MediaColumns.MIME_TYPE, f.mime());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                                (video ? Environment.DIRECTORY_MOVIES
+                                        : Environment.DIRECTORY_PICTURES) + "/SJCAM");
+                    }
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    uri = cr.insert(collection, cv);
                     if (uri == null) {
-                        throw new IOException("无法创建下载记录");
+                        throw new IOException("无法创建相册记录");
                     }
                     out = cr.openOutputStream(uri);
                     if (out == null) {
@@ -130,9 +142,9 @@ public final class MediaRepository {
                     }
                     out = null;
                     ContentValues done = new ContentValues();
-                    done.put(MediaStore.Downloads.IS_PENDING, 0);
+                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                     cr.update(uri, done, null, null);
-                    final String msg = "已保存到下载：" + f.name;
+                    final String msg = "已保存到相册：" + f.name;
                     h.post(new Runnable() {
                         @Override
                         public void run() {

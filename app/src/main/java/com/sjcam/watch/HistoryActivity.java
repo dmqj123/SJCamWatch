@@ -1,5 +1,6 @@
 package com.sjcam.watch;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -130,7 +131,15 @@ public class HistoryActivity extends BaseRoundActivity {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 if (position < shown.size()) {
-                    PreviewActivity.open(HistoryActivity.this, shown.get(position));
+                    Intent i = new Intent(HistoryActivity.this, PreviewActivity.class);
+                    i.putExtra("url", shown.get(position).url);
+                    i.putExtra("thumb", shown.get(position).thumb);
+                    i.putExtra("name", shown.get(position).name);
+                    i.putExtra("type", shown.get(position).type);
+                    i.putExtra("path", shown.get(position).devicePath);
+                    i.putExtra("time", shown.get(position).time);
+                    i.putExtra("timeText", shown.get(position).timeText);
+                    startActivityForResult(i, 11);
                 }
             }
         });
@@ -160,6 +169,15 @@ public class HistoryActivity extends BaseRoundActivity {
 
         updateFilterUi();
         load();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 11 && resultCode == RESULT_OK) {
+            // A file was deleted on the camera; re-read the list so it disappears.
+            load();
+        }
     }
 
     @Override

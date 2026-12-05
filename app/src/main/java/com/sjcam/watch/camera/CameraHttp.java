@@ -131,6 +131,35 @@ public final class CameraHttp {
         return getBytes(url, timeoutMs, 4 * 1024 * 1024);
     }
 
+    /**
+     * Content-Length of a remote file (HEAD), used by the detail panel. Returns
+     * -1 when the firmware does not answer HEAD or omits the header.
+     */
+    public long fileSize(String url) {
+        lock.lock();
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("HEAD");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setUseCaches(false);
+            c.setInstanceFollowRedirects(false);
+            try {
+                int code = c.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    return -1L;
+                }
+                return contentLength(c);
+            } finally {
+                c.disconnect();
+            }
+        } catch (Exception e) {
+            return -1L;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** Same, with an explicit cap: full-size photos can exceed the default 4 MB. */
     public byte[] getBytes(String url, int timeoutMs, int maxBytes) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
