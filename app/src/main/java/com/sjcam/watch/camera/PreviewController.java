@@ -40,6 +40,8 @@ public final class PreviewController {
 
     public interface Listener {
         void onInfo(String text);
+        /** Native stream size, so the surface can be fitted without stretching. */
+        void onVideoSize(int width, int height);
     }
 
     /** Give up on a URL that never reaches onPrepared. */
@@ -174,6 +176,18 @@ public final class PreviewController {
                     }
                     main.removeCallbacks(watchdog);
                     playing = true;
+                    // Fit-to-surface (never stretch, never crop): hand the real
+                    // stream aspect ratio to the host so it can resize the
+                    // SurfaceView before frames start arriving.
+                    try {
+                        p.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+                        int vw = p.getVideoWidth();
+                        int vh = p.getVideoHeight();
+                        if (vw > 0 && vh > 0 && listener != null) {
+                            listener.onVideoSize(vw, vh);
+                        }
+                    } catch (Exception ignored) {
+                    }
                     info(urlIndex == 0 ? "预览中 · 低码率" : "预览中 · 主码流");
                     try {
                         p.start();

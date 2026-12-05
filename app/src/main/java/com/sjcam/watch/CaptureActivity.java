@@ -57,6 +57,7 @@ public class CaptureActivity extends BaseRoundActivity {
     private PreviewController preview;
     private FrameLayout previewLayer;
     private SurfaceView previewSurface;
+    private int previewBox;
     private TextView previewInfo;
     private TextView previewShutter;
 
@@ -151,7 +152,8 @@ public class CaptureActivity extends BaseRoundActivity {
         // Swallow taps so they cannot fall through to the list underneath.
         layer.setClickable(true);
 
-        int box = (int) (screenDp() * 0.70f);
+        previewBox = (int) (screenDp() * 0.70f);
+        int box = previewBox;
 
         FrameLayout boxFrame = new FrameLayout(this);
         layer.addView(boxFrame, new FrameLayout.LayoutParams(box, box, Gravity.CENTER));
@@ -215,6 +217,34 @@ public class CaptureActivity extends BaseRoundActivity {
             @Override
             public void onInfo(String text) {
                 previewInfo.setText(text);
+            }
+
+            @Override
+            public void onVideoSize(int width, int height) {
+                fitPreviewSurface(width, height);
+            }
+        });
+    }
+
+    /**
+     * Fit the live stream INSIDE the inscribed square without stretching or
+     * cropping: keep the camera's native aspect ratio and letterbox the rest.
+     * MediaPlayer otherwise scales the decoded frame to the whole Surface,
+     * which turned a 16:9 stream into a distorted square.
+     */
+    private void fitPreviewSurface(int videoW, int videoH) {
+        if (previewSurface == null || videoW <= 0 || videoH <= 0 || previewBox <= 0) {
+            return;
+        }
+        final float scale = Math.min((float) previewBox / videoW,
+                (float) previewBox / videoH);
+        final int w = Math.max(1, Math.round(videoW * scale));
+        final int h = Math.max(1, Math.round(videoH * scale));
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                previewSurface.setLayoutParams(
+                        new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
             }
         });
     }
