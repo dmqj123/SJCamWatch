@@ -373,17 +373,17 @@ public class CaptureActivity extends BaseRoundActivity {
 
     /**
      * The camera has its own physical mode switch; the watch must follow it
-     * instead of assuming photo mode. cmd=3014 (GET_ALLSETTING_VALUE) carries
-     * the live value of cmd=3001, which is exactly that switch. We only mirror
-     * the state in the UI - the camera is already in that mode, so no extra
-     * 3001 command is sent.
+     * instead of assuming photo mode. cmd=3016 is both the heartbeat and the
+     * current-mode query: its body carries 0=photo, 1=video, 3=video timelapse,
+     * 4=photo timelapse. We only mirror the state in the UI - the camera is
+     * already in that mode, so no extra 3001 command is sent.
      */
     private void detectCameraMode() {
-        session.exec(CameraCmd.GET_ALLSETTING_VALUE, null, null, 6000,
+        session.exec(CameraCmd.HEARTBEAT, null, null, 6000,
                 new CameraSession.Callback<String>() {
                     @Override
                     public void onResult(String xml, String error) {
-                        android.util.Log.d("SJCamMode", "3014=" + xml + " err=" + error);
+                        android.util.Log.d("SJCamMode", "3016=" + xml + " err=" + error);
                         if (isFinishing()) {
                             return;
                         }
@@ -399,44 +399,50 @@ public class CaptureActivity extends BaseRoundActivity {
                 });
     }
 
-    /** Read cmd=3001 from a 3014 all-settings response; -1 means unknown. */
+    /**
+     * 3016 normally answers with three plain lines:
+     *   <?xml version="1.0" encoding="UTF-8" ?>
+     *   3016
+     *   0
+     * Some firmwares wrap it as <Cmd>3016</Cmd><Status>N</Status>. Both forms
+     * are accepted; -1 means the firmware would not tell us.
+     */
     private static int parseCameraMode(String xml) {
         if (xml == null || xml.isEmpty()) {
             return -1;
         }
-        String s = xml.replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'");
-        Matcher items = Pattern.compile("<Item\\b[^>]*>(.*?)</Item>",
-                Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(s);
-        while (items.find()) {
-            String item = items.group(1);
-            if (!Pattern.compile("<Cmd>\\s*3001\\s*</Cmd>", Pattern.CASE_INSENSITIVE)
-                    .matcher(item).find()) {
-                continue;
-            }
-            Matcher value = Pattern.compile("<Value>\\s*(-?\\d+)\\s*</Value>").matcher(item);
-            if (value.find()) {
-                try {
-                    int v = Integer.parseInt(value.group(1));
-                    if (v == 0 || v == 1) {
-                        return v;
-                    }
-                } catch (NumberFormatException ignored) {
+        Matcher pair = Pattern.compile(
+                "<Cmd>\\s*3016\\s*</Cmd>\\s*<Status>\\s*(\\d+)\\s*</Status>",
+                Pattern.CASE_INSENSITIVE).matcher(xml);
+        if (pair.find()) {
+            return normalizeMode(pair.group(1));
+        }
+        String[] lines = xml.split("\\r?\\n");
+        for (int i = 0; i < lines.length - 1; i++) {
+            if (lines[i].trim().equals("3016")) {
+                String n = lines[i + 1].trim();
+                if (n.matches("\\d+")) {
+                    return normalizeMode(n);
                 }
             }
-            Matcher str = Pattern.compile("<String>\\s*([^<]*?)\\s*</String>").matcher(item);
-            if (str.find()) {
-                String t = str.group(1).trim().toLowerCase();
-                if (t.equals("0") || t.equals("1")) {
-                    return Integer.parseInt(t);
-                }
-                if (t.contains("video") || t.contains("视频") || t.contains("录像")) {
-                    return 1;
-                }
-                if (t.contains("photo") || t.contains("照片") || t.contains("拍照")) {
-                    return 0;
-                }
+        }
+        Matcher bare = Pattern.compile("3016[^0-9]{0,8}([0-4])(?![0-9])").matcher(xml);
+        if (bare.find()) {
+            return normalizeMode(bare.group(1));
+        }
+        return -1;
+    }
+
+    private static int normalizeMode(String raw) {
+        try {
+            int v = Integer.parseInt(raw.trim());
+            if (v == 0 || v == 4) {
+                return 0;   // photo / photo timelapse
             }
+            if (v == 1 || v == 3) {
+                return 1;   // video / video timelapse
+            }
+        } catch (NumberFormatException ignored) {
         }
         return -1;
     }
