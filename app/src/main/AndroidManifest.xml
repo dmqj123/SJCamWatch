@@ -47,7 +47,6 @@
         <activity android:name=".PreviewActivity" android:exported="false" android:screenOrientation="portrait" />
 
         <!-- 6. Photo / video resolution picker (cmd 1002 / 2002). -->
-        <activity android:name=".QualityActivity" android:exported="false" android:screenOrientation="portrait" />
     </application>
 
 </manifest>

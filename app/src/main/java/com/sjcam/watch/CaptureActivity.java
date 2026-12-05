@@ -17,9 +17,11 @@ import com.sjcam.watch.camera.CameraHttp;
 import com.sjcam.watch.camera.CameraSession;
 import com.sjcam.watch.camera.GestureSupport;
 import com.sjcam.watch.camera.PreviewController;
-import com.sjcam.watch.camera.QualityOptions;
 import com.sjcam.watch.ui.BaseRoundActivity;
 import com.sjcam.watch.ui.Ui;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Step 3 - shooting screen.
@@ -51,7 +53,6 @@ public class CaptureActivity extends BaseRoundActivity {
     private TextView photoBtn;
     private TextView videoBtn;
     private TextView previewBtn;
-    private TextView qualityBtn;
     private TextView shutter;
 
     private PreviewController preview;
@@ -66,7 +67,6 @@ public class CaptureActivity extends BaseRoundActivity {
     private int mode = 0; // 0 photo, 1 video
     private boolean recording = false;
     private boolean busy = false;
-    private boolean qualityLoading = false;
     private boolean previewOn = false;
 
     @Override
@@ -107,16 +107,6 @@ public class CaptureActivity extends BaseRoundActivity {
             }
         });
         content.addView(previewBtn, Ui.lpMatch(6, this));
-
-        // Photo / video resolution, same feature as the phone app's 分辨率 row.
-        qualityBtn = compactButton("清晰度", Color.parseColor("#FF202836"));
-        qualityBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                QualityActivity.open(CaptureActivity.this, mode == 0);
-            }
-        });
-        content.addView(qualityBtn, Ui.lpMatch(6, this));
 
         shutter = Ui.circleButton(this, "拍照", Color.parseColor("#FF4DA3FF"), 58);
         LinearLayout.LayoutParams sp = Ui.lpWrap(8, this);
@@ -306,8 +296,7 @@ public class CaptureActivity extends BaseRoundActivity {
     protected void onResume() {
         super.onResume();
         statusLine.setText(session.isConnected() ? "● 相机已连接" : "● 连接可能已断开");
-        // Picks up a resolution chosen on the QualityActivity.
-        refreshQualityLabel();
+        detectCameraMode();
     }
 
     @Override
@@ -380,49 +369,76 @@ public class CaptureActivity extends BaseRoundActivity {
         }
     }
 
-    // --------------------------------------------------------- camera quality
+    // ---------------------------------------------------- camera mode sync
 
     /**
-     * Shows the resolution the camera actually reports and loads it once when
-     * the label is still unknown. The camera itself is the source of truth:
-     * cmd=3031 lists the options, cmd=3014 gives the current index.
+     * The camera has its own physical mode switch; the watch must follow it
+     * instead of assuming photo mode. cmd=3014 (GET_ALLSETTING_VALUE) carries
+     * the live value of cmd=3001, which is exactly that switch. We only mirror
+     * the state in the UI - the camera is already in that mode, so no extra
+     * 3001 command is sent.
      */
-    private void refreshQualityLabel() {
-        if (qualityBtn == null) {
-            return;
-        }
-        final int cmd = mode == 0 ? QualityOptions.CMD_PHOTO : QualityOptions.CMD_VIDEO;
-        String label = QualityOptions.cachedLabel(cmd);
-        qualityBtn.setText((qualityLoading && label.isEmpty() ? "读取清晰度…" : qualityText(label)));
-        if (!label.isEmpty() || qualityLoading) {
-            return;
-        }
-        qualityLoading = true;
-        qualityBtn.setText("读取清晰度…");
-        QualityOptions.load(session, cmd, new QualityOptions.LoadCallback() {
-            @Override
-            public void onResult(QualityOptions.Options options, String error) {
-                qualityLoading = false;
-                if (isFinishing() || mode != (cmd == QualityOptions.CMD_PHOTO ? 0 : 1)) {
-                    return;
-                }
-                if (options == null) {
-                    qualityBtn.setText("清晰度不可用");
-                    return;
-                }
-                String current = options.currentLabel();
-                if (!current.isEmpty()) {
-                    QualityOptions.setCachedLabel(cmd, current);
-                }
-                qualityBtn.setText(qualityText(current));
-            }
-        });
+    private void detectCameraMode() {
+        session.exec(CameraCmd.GET_ALLSETTING_VALUE, null, null, 6000,
+                new CameraSession.Callback<String>() {
+                    @Override
+                    public void onResult(String xml, String error) {
+                        android.util.Log.d("SJCamMode", "3014=" + xml + " err=" + error);
+                        if (isFinishing()) {
+                            return;
+                        }
+                        int detected = parseCameraMode(xml);
+                        if (detected < 0) {
+                            return;
+                        }
+                        mode = detected;
+                        session.setMode(detected);
+                        statusLine.setText(detected == 0 ? "照片模式（相机）" : "视频模式（相机）");
+                        updateButtons();
+                    }
+                });
     }
 
-    private String qualityText(String label) {
-        String prefix = mode == 0 ? "照片 · " : "视频 · ";
-        return prefix + (label == null || label.isEmpty()
-                ? "清晰度" : QualityOptions.shortLabel(label));
+    /** Read cmd=3001 from a 3014 all-settings response; -1 means unknown. */
+    private static int parseCameraMode(String xml) {
+        if (xml == null || xml.isEmpty()) {
+            return -1;
+        }
+        String s = xml.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'");
+        Matcher items = Pattern.compile("<Item\\b[^>]*>(.*?)</Item>",
+                Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(s);
+        while (items.find()) {
+            String item = items.group(1);
+            if (!Pattern.compile("<Cmd>\\s*3001\\s*</Cmd>", Pattern.CASE_INSENSITIVE)
+                    .matcher(item).find()) {
+                continue;
+            }
+            Matcher value = Pattern.compile("<Value>\\s*(-?\\d+)\\s*</Value>").matcher(item);
+            if (value.find()) {
+                try {
+                    int v = Integer.parseInt(value.group(1));
+                    if (v == 0 || v == 1) {
+                        return v;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Matcher str = Pattern.compile("<String>\\s*([^<]*?)\\s*</String>").matcher(item);
+            if (str.find()) {
+                String t = str.group(1).trim().toLowerCase();
+                if (t.equals("0") || t.equals("1")) {
+                    return Integer.parseInt(t);
+                }
+                if (t.contains("video") || t.contains("视频") || t.contains("录像")) {
+                    return 1;
+                }
+                if (t.contains("photo") || t.contains("照片") || t.contains("拍照")) {
+                    return 0;
+                }
+            }
+        }
+        return -1;
     }
 
     private void chooseMode(final int m) {
@@ -446,10 +462,9 @@ public class CaptureActivity extends BaseRoundActivity {
                             return;
                         }
                         mode = m;
+                        session.setMode(m);
                         statusLine.setText(m == 0 ? "照片模式" : "视频模式");
                         updateButtons();
-                        // Photo and video keep separate resolutions on the camera.
-                        refreshQualityLabel();
                     }
                 });
     }
